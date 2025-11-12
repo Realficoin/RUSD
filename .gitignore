@@ -24,6 +24,4 @@ frontend
 
 .idea
 
-broadcast
-
-cache_forge
+.git*

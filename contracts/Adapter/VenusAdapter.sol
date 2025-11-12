@@ -68,13 +68,13 @@ contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
     }
 
     function totalAssets() public view override returns (uint256) {
-        IERC20Metadata underlying = IERC20Metadata(address(asset));
+        IERC20Metadata underlyingToken = IERC20Metadata(address(asset));
         uint256 vBalance = venusPool.balanceOf(address(this));
         if (vBalance == 0) return 0;
 
         uint256 exchangeRate = venusPool.exchangeRateStored();
         uint8 vDecimals = venusPool.decimals(); // 8
-        uint8 uDecimals = underlying.decimals(); // 18
+        uint8 uDecimals = underlyingToken.decimals(); // 18
 
         uint256 mantissa = 18 + uint256(uDecimals) - uint256(vDecimals);
         uint256 scale = 10 ** mantissa;

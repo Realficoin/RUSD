@@ -84,7 +84,7 @@ contract BaseTest is Test {
         //market
         address _market = Upgrades.deployUUPSProxy(
             "Market.sol",
-            abi.encodeCall(Market.initialize, (_treasury, _config, owner)),
+            abi.encodeCall(Market.initialize, (_treasury, _config, owner, _accessManager)),
             opts
         );
         market = Market(_market);
@@ -146,6 +146,7 @@ contract BaseTest is Test {
         accessManager.grantRole(AccessRoles.TREASURY_ROLE, address(market));
         accessManager.grantRole(AccessRoles.TREASURY_ROLE, address(srusd));
         accessManager.grantRole(AccessRoles.VAULT_ROLE, address(srusd));
+        accessManager.grantRole(AccessRoles.VAULT_ROLE, address(market));
 
         
 

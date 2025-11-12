@@ -28,6 +28,7 @@ contract sRUSDVault is ERC20Upgradeable, OwnableUpgradeable, UUPSUpgradeable {
     event Deposit(address indexed caller, address indexed receiver, uint256 assets, uint256 shares);
     event Withdraw(address indexed caller, address indexed receiver, address indexed owner, uint256 assets, uint256 shares);
 
+    error InsufficientBalance();
     error AssetNotSupported(address asset);
     error ExceededMaxDeposit(address receiver, uint256 assets, uint256 maxAssets);
     error ExceededMaxMint(address receiver, uint256 shares, uint256 maxShares);
@@ -134,6 +135,13 @@ contract sRUSDVault is ERC20Upgradeable, OwnableUpgradeable, UUPSUpgradeable {
     function _withdraw(address caller, address receiver, address owner, uint256 assets,  uint256 shares) internal virtual {
         if (caller != owner) _spendAllowance(owner, caller, shares);
         _burn(owner, shares);
+        uint256 assetBalance = IERC20(asset()).balanceOf(address(this));
+        if (assetBalance < assets) {
+            uint256 beforeAmount = _underlyingAsset.balanceOf(address(this));
+            _market.withdrawRUSD(assets);
+            uint256 afterAmount = _underlyingAsset.balanceOf(address(this));
+            if (afterAmount < beforeAmount + assets) revert InsufficientBalance();
+        }
         _underlyingAsset.safeTransfer(receiver, assets);
         emit Withdraw(caller, receiver, owner, assets, shares);
     }
