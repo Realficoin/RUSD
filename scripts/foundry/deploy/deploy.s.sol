@@ -109,7 +109,7 @@ contract DeployRUSD is Script {
 
         address srusd = Upgrades.deployUUPSProxy(
             "sRUSDVault.sol",
-            abi.encodeCall(sRUSDVault.initialize, (rusd, config, deployConfig.owner)),
+            abi.encodeCall(sRUSDVault.initialize, (rusd, config, _market,deployConfig.owner)),
             opts
         );
 

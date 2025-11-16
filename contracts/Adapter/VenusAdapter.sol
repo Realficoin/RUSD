@@ -10,6 +10,7 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/U
 import {IVenus} from "../interfaces/IVenus.sol";
 import {ILendingAdapter} from "../interfaces/ILendingAdapter.sol";
 
+
 contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
     using SafeERC20 for IERC20;
     using Math for uint256;
@@ -58,7 +59,7 @@ contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
         if (redeemAmount < assets) revert TransferFailed();
 
         uint256 beforeBalance = asset.balanceOf(address(this));
-        venusPool.redeem(assets);
+        venusPool.redeemUnderlying(assets);
         uint256 afterBalance = asset.balanceOf(address(this));
 
         uint256 withdrawn = afterBalance - beforeBalance;
@@ -68,20 +69,13 @@ contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
     }
 
     function totalAssets() public view override returns (uint256) {
-        IERC20Metadata underlyingToken = IERC20Metadata(address(asset));
         uint256 vBalance = venusPool.balanceOf(address(this));
         if (vBalance == 0) return 0;
 
-        uint256 exchangeRate = venusPool.exchangeRateStored();
-        uint8 vDecimals = venusPool.decimals(); // 8
-        uint8 uDecimals = underlyingToken.decimals(); // 18
-
-        uint256 mantissa = 18 + uint256(uDecimals) - uint256(vDecimals);
-        uint256 scale = 10 ** mantissa;
-
-        uint256 underlyingAmount = (vBalance * exchangeRate) / scale;
-        return underlyingAmount;
+        uint256 exchangeRate = venusPool.exchangeRateStored(); // 1e18 precision
+        return (vBalance * exchangeRate) / 1e18;
     }
+
 
     function underlying() external view override returns (address) {
         return address(asset);

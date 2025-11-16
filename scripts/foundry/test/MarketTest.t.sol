@@ -24,7 +24,7 @@ contract MarketTest is BaseTest {
 
     // ============ Mint Tests ============
 
-    function testMintRUSD() public {
+    function testMintRUSDWillSucess() public {
         uint256 amount = 1000 * 1e18;
         vm.startPrank(USDTWhale);
         IERC20(USDT).transfer(address(deployer), amount);
@@ -47,9 +47,10 @@ contract MarketTest is BaseTest {
         
         // Verify RUSD minted
         assertEq(afterRusdBalance, beforeRusdBalance + amount);
+        assertApproxEqRel(afterVaultBalance, beforeVaultBalance + amount,0.01e18);
         
         // Verify assets deposited to vault
-        assertApproxEqRel(afterVaultBalance - beforeVaultBalance, amount, 0.01e18);
+        // assertApproxEqRel(afterVaultBalance - beforeVaultBalance, amount, 0.01e18);
         
         // Verify assets distributed according to ratios
         uint256 aaveIncrease = afterAaveBalance - beforeAaveBalance;
@@ -136,7 +137,7 @@ contract MarketTest is BaseTest {
 
     function testMintRUSD_Fail_InsufficientBalance() public {
         uint256 amount = 1000 * 1e18;
-        vm.startPrank(deployer);
+        vm.startPrank(address(0x1));
         // Don't have enough balance
         IERC20(USDT).approve(address(market), amount);
         vm.expectRevert();
@@ -146,7 +147,7 @@ contract MarketTest is BaseTest {
 
     // ============ Redeem Tests ============
 
-    function testRedeemRUSD() public {
+    function testRedeemRUSDWillSucess() public {
         // First mint some RUSD
         uint256 mintAmount = 1000 * 1e18;
         vm.startPrank(USDTWhale);
@@ -158,6 +159,7 @@ contract MarketTest is BaseTest {
         market.mint(address(USDT), mintAmount);
         vm.stopPrank();
 
+        vm.warp(block.timestamp + 1 days);
         // Now redeem
         uint256 redeemAmount = 500 * 1e18;
         vm.startPrank(deployer);

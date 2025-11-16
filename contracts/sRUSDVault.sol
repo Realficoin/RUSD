@@ -6,13 +6,10 @@ import {SafeERC20, IERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeE
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "@openzeppelin/contracts/utils/math/Math.sol";
-
 import {IConfig} from "./interfaces/IConfig.sol";
 import {ITreasury} from "./interfaces/ITreasury.sol";
 import {IVault} from "./interfaces/IVault.sol";
 import {IMarket} from "./interfaces/IMarket.sol";
-
-
 
 contract sRUSDVault is ERC20Upgradeable, OwnableUpgradeable, UUPSUpgradeable {
     using SafeERC20 for IERC20;
@@ -80,7 +77,12 @@ contract sRUSDVault is ERC20Upgradeable, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     function totalAssets() public view virtual returns (uint256) {
-        return _market.totalAssets() - _underlyingAsset.totalSupply();
+        uint256 assetsTotal = _market.totalAssets();
+        uint256 totalRusd=_underlyingAsset.totalSupply();
+        if (totalRusd >= assetsTotal) {
+            return 0;
+        }
+        return assetsTotal-totalRusd;
     }
 
     // =====================================
@@ -96,11 +98,22 @@ contract sRUSDVault is ERC20Upgradeable, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     function _convertToShares(uint256 assets, Math.Rounding rounding) internal view virtual returns (uint256) {
-        return assets.mulDiv(totalSupply() + 10 ** _decimalsOffset(), totalAssets() + 1, rounding);
+            uint256 supply = totalSupply();
+            uint256 assetsTotal = totalAssets();
+            if (supply == 0 || assetsTotal == 0) {
+                 return assets;
+            }
+
+        return Math.mulDiv(assets, supply, assetsTotal, rounding);
     }
 
     function _convertToAssets(uint256 shares, Math.Rounding rounding) internal view virtual returns (uint256) {
-        return shares.mulDiv(totalAssets() + 1, totalSupply() + 10 ** _decimalsOffset(), rounding);
+         uint256 supply = totalSupply();
+         uint256 assetsTotal = totalAssets();
+        if (supply == 0 || assetsTotal == 0) {
+            return shares;
+        }
+        return Math.mulDiv(shares, assetsTotal, supply, rounding);
     }
 
     // =====================================
