@@ -80,7 +80,7 @@ contract DeployRUSD is Script {
 
         address market = Upgrades.deployUUPSProxy(
             "Market.sol",
-            abi.encodeCall(Market.initialize, (treasury, config, deployConfig.owner)),
+            abi.encodeCall(Market.initialize, (treasury, config, deployConfig.owner,_accessManager)),
             opts
         );
 
@@ -109,7 +109,7 @@ contract DeployRUSD is Script {
 
         address srusd = Upgrades.deployUUPSProxy(
             "sRUSDVault.sol",
-            abi.encodeCall(sRUSDVault.initialize, (rusd, config, _market,deployConfig.owner)),
+            abi.encodeCall(sRUSDVault.initialize, (rusd, config, market,deployConfig.owner)),
             opts
         );
 
@@ -125,16 +125,31 @@ contract DeployRUSD is Script {
         Vault(vault).addLendingAdapter(1, address(aaveUSDTAdapter));
         Vault(vault).addLendingAdapter(2, address(venusUSDTAdapter));
 
+        // Set vault address in adapters for access control
+        AaveAdapter(aaveUSDTAdapter).setVault(address(vault));
+        VenusAdapter(venusUSDTAdapter).setVault(address(vault));
 
         Config(config).registerAdapter(deployConfig.usdt, 1, address(aaveUSDTAdapter));
         Config(config).registerAdapter(deployConfig.usdt, 2, address(venusUSDTAdapter));
+
+        uint8[] memory adapterIds = new uint8[](2);
+        adapterIds[0] = 1;
+        adapterIds[1] = 2;
+        uint256[] memory ratios = new uint256[](2);
+        ratios[0] = 5000;
+        ratios[1] = 5000;
+        Vault(vault).setAllocationRatios(adapterIds, ratios);
 
         accessManager.grantRole(AccessRoles.MINT_RUSD_ROLE, address(market));
         accessManager.grantRole(AccessRoles.MINT_RUSD_ROLE, address(treasury));
         accessManager.grantRole(AccessRoles.TREASURY_ROLE, address(market));
         accessManager.grantRole(AccessRoles.TREASURY_ROLE, address(srusd));
         accessManager.grantRole(AccessRoles.VAULT_ROLE, address(srusd));
+        accessManager.grantRole(AccessRoles.VAULT_ROLE, address(market));
 
+        // Set sRUSDVault and Market addresses in Treasury
+        Treasury(treasury).setSRUSDVault(srusd);
+        Treasury(treasury).setMarket(market);
         
         console.log("accessManager: ", _accessManager);
         console.log("rusd: ", rusd);

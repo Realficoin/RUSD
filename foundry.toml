@@ -6,8 +6,9 @@ test = 'scripts/foundry/test'
 cache_path  = 'cache_forge'
 fs_permissions = [
   { access = "read", path = "scripts/foundry/deploy_configs" },
-  { access = "read", path = "/Users/lizhengda/worksapce/rusd/scripts/foundry/deploy_configs" }
+  { access = "read", path = "scripts/foundry/deploy_configs" }
 ]
+via_ir = true
 
 [dependencies]
 forge-std = "1.9.2"

@@ -8,7 +8,6 @@ import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Own
 import {UUPSUpgradeable} from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import {ILendingAdapter} from "../interfaces/ILendingAdapter.sol";
 import {IAave} from "../interfaces/IAave.sol";
-import {console} from "forge-std/console.sol";
 
 
 contract AaveAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
@@ -23,10 +22,14 @@ contract AaveAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
 
     IERC20 public aaveToken;
 
+    /// @notice Vault contract address that can call withdraw and deposit
+    address public vault;
+
     /// @notice adapter name
     string private _adapterName;
 
     error TransferFailed();
+    error Unauthorized();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -49,22 +52,29 @@ contract AaveAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
         _adapterName = _name;
     }
 
-    function deposit(uint256 assets) external override returns (uint256) {
+    modifier onlyVault() {
+        if (msg.sender != vault) revert Unauthorized();
+        _;
+    }
+
+    function setVault(address _vault) external onlyOwner {
+        require(_vault != address(0), "Invalid vault");
+        vault = _vault;
+    }
+
+    function deposit(uint256 assets) external override onlyVault returns (uint256) {
         asset.safeTransferFrom(msg.sender, address(this), assets);
         IERC20(asset).approve(address(aavePool), assets);
         aavePool.supply(address(asset), assets, address(this), 0);
         return assets;
     }
 
-    function withdraw(uint256 assets) external override returns (uint256) {
+    function withdraw(uint256 assets) external override onlyVault returns (uint256) {
         uint256 beforeBalance = asset.balanceOf(address(this));
-        console.log(beforeBalance);
         aavePool.withdraw(address(asset), assets, address(this));
         uint256 afterBalance = asset.balanceOf(address(this));
-        console.log(afterBalance);
-        
+
         uint256 received = afterBalance - beforeBalance;
-        console.log("received",received);
         if (received < assets) revert TransferFailed();
 
         asset.safeTransfer(msg.sender, received);

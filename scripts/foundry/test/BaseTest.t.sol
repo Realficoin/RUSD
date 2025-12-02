@@ -148,6 +148,10 @@ contract BaseTest is Test {
         accessManager.grantRole(AccessRoles.VAULT_ROLE, address(srusd));
         accessManager.grantRole(AccessRoles.VAULT_ROLE, address(market));
 
+        // Set sRUSDVault and Market addresses in Treasury
+        treasury.setSRUSDVault(_srusd);
+        treasury.setMarket(_market);
+
         
 
         //rusd.addAuthorized(address(market));
@@ -157,6 +161,10 @@ contract BaseTest is Test {
         // treasury.addAuthorized(address(srusd));
         vault.addLendingAdapter(1, address(aaveUSDTAdapter));
         vault.addLendingAdapter(2, address(venusUSDTAdapter));
+
+        // Set vault address in adapters for access control
+        aaveUSDTAdapter.setVault(address(vault));
+        venusUSDTAdapter.setVault(address(vault));
 
         config.registerAdapter(USDT, 1, address(aaveUSDTAdapter));
         config.registerAdapter(USDT, 2, address(venusUSDTAdapter));

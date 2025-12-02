@@ -21,10 +21,14 @@ contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
     /// @notice Venus pool contract
     IVenus public venusPool;
 
+    /// @notice Vault contract address that can call withdraw and deposit
+    address public vault;
+
     /// @notice adapter name
     string private _adapterName;
 
     error TransferFailed();
+    error Unauthorized();
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -45,7 +49,17 @@ contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
         _adapterName = _name;
     }
 
-    function deposit(uint256 assets) public override returns (uint256) {
+    modifier onlyVault() {
+        if (msg.sender != vault) revert Unauthorized();
+        _;
+    }
+
+    function setVault(address _vault) external onlyOwner {
+        require(_vault != address(0), "Invalid vault");
+        vault = _vault;
+    }
+
+    function deposit(uint256 assets) public override onlyVault returns (uint256) {
         asset.safeTransferFrom(msg.sender, address(this), assets);
         IERC20(address(asset)).approve(address(venusPool), assets);
         uint256 mintAmount = venusPool.mint(assets);
@@ -54,7 +68,7 @@ contract VenusAdapter is OwnableUpgradeable, UUPSUpgradeable, ILendingAdapter {
     }
 
 
-    function withdraw(uint256 assets) public override returns (uint256) {
+    function withdraw(uint256 assets) public override onlyVault returns (uint256) {
         uint256 redeemAmount = totalAssets();
         if (redeemAmount < assets) revert TransferFailed();
 

@@ -31,179 +31,108 @@ RUSD (Real USD) 是一个去中心化稳定币协议，支持用户通过存入�
 
 ### IRUSD - RUSD 代币接口
 
-RUSD 代币的基础接口，用于铸造和销毁代币。
+RUSD 代币的最小接口，供 Market、Treasury 等系统合约调用。
 
 **文件位置**: `contracts/interfaces/IRUSD.sol`
 
 ```solidity
 interface IRUSD {
-    /// @notice 铸造指定数量的 RUSD 给指定地址
-    /// @param amount 铸造数量
-    /// @param recipient 接收地址
     function mint(uint256 amount, address recipient) external;
-    
-    /// @notice 销毁指定地址的 RUSD
-    /// @param amount 销毁数量
-    /// @param recipient 拥有 RUSD 的地址
     function burn(uint256 amount, address recipient) external;
-    
-    /// @notice 查询账户余额
-    /// @param account 账户地址
-    /// @return 账户余额
     function balanceOf(address account) external view returns (uint256);
+    function totalSupply() external view returns (uint256);
 }
 ```
 
-**权限要求**:
-- `mint`: 需要 `MINT_RUSD_ROLE` 角色
-- `burn`: 需要 `MINT_RUSD_ROLE` 角色（从指定地址销毁）或账户所有者（自己销毁）
+**关键点**:
+- `mint` / `burn` 均由拥有 `MINT_RUSD_ROLE` 的合约调用，用于向用户发放或回收 RUSD。
+- `totalSupply` 现在直接暴露在接口中，Market 会在铸造时与资产 `maxSupply` 做比较以实现供应上限控制。
+- `balanceOf` 仍用于检查用户余额（例如赎回流程中先 `burn` 再提资产）。
 
 ---
 
 ### IMarket - 市场接口
 
-市场合约接口，处理资产的抵押和 RUSD 的铸造/赎回。
+Market 合约负责撮合用户资产与 Vault、RUSD 之间的交互。
 
 **文件位置**: `contracts/interfaces/IMarket.sol`
 
 ```solidity
 interface IMarket {
-    /// @notice 获取所有资产的总价值
-    /// @return 总资产价值
     function totalAssets() external view returns (uint256);
-    
-    /// @notice 通过存入资产铸造 RUSD
-    /// @param asset 资产地址
-    /// @param amount 存入数量
     function mint(address asset, uint256 amount) external;
-    
-    /// @notice 通过赎回资产销毁 RUSD
-    /// @param asset 资产地址
-    /// @param amount 赎回数量
     function redeem(address asset, uint256 amount) external;
-    
-    /// @notice Vault 角色调用，提取 RUSD 并重新存入
-    /// @param assets 提取数量
-    function withdrawRUSD(uint256 assets) external;
+    function withdrawRUSD(uint256 amount) external;
 }
 ```
 
-**功能说明**:
-- `mint`: 存入资产到对应 Vault，按比例分配到多个适配器，然后铸造等量的 RUSD
-- `redeem`: 销毁 RUSD，从 Vault 提取资产（按比例从各适配器提取）
-- `withdrawRUSD`: 仅限 Vault 角色，用于提取 RUSD 并重新存入以增加收益
-
-**权限要求**:
-- `withdrawRUSD`: 需要 `VAULT_ROLE` 角色
+**最新实现要点 (`contracts/Market.sol`)**:
+- 升级合约，依赖 `AccessManager` 的 `VAULT_ROLE` 对敏感函数授权。
+- `mint`: 
+  - 读取 `Config.AssetConfig` 验证资产已激活并且 `IRUSD.totalSupply() + amount <= maxSupply`；
+  - 将用户资产转入 Market，再授权对应 `Vault.deposit`，然后 1:1 铸造 RUSD 给用户；
+  - 触发 `Mint` 事件。
+- `redeem`:
+  - 校验资产激活且用户 RUSD 余额充足，先 `burn` 再调用 `Vault.withdraw`，最后将底层资产转给用户；
+  - 触发 `Redeem` 事件。
+- `withdrawRUSD`:
+  - **仅 VAULT_ROLE** 可调用，用于临时提走存量资产、重新存入并铸造同量 RUSD 给操作者；
+  - 函数内部同样检查资产激活并依赖 AccessManager。
+- 常见错误：`AssetNotActive`、`ExceedMaxSupply`、`AccessManagerNotSet`、`Unauthorized`、`InsufficientBalance`。
 
 ---
 
 ### ITreasury - 金库接口
 
-金库合约接口，处理资产转移和 RUSD 兑换。
+Treasury 管理 USDT ↔ RUSD 的兑换与资金划转。
 
 **文件位置**: `contracts/interfaces/ITreasury.sol`
 
 ```solidity
 interface ITreasury {
-    /// @notice 转移 ERC20 代币
-    /// @param tokenAddress 代币地址
-    /// @param recipientAddress 接收地址
-    /// @param amount 转移数量
-    function transferERC20(
-        address tokenAddress, 
-        address recipientAddress, 
-        uint256 amount
-    ) external;
-    
-    /// @notice 将资产兑换为 RUSD
-    /// @param amount 资产数量
+    function transferERC20(address tokenAddress, address recipientAddress, uint256 amount) external;
     function exchangeToRUSD(uint256 amount) external;
-    
-    /// @notice 将 RUSD 兑换为资产
-    /// @param amount RUSD 数量
     function exchangeToAsset(uint256 amount) external;
-    
-    /// @notice 获取 USDT 地址
-    /// @return USDT 代币地址
     function getUSDTAddress() external view returns (address);
-    
-    /// @notice 获取 RUSD 地址
-    /// @return RUSD 代币地址
     function getRUSDAddress() external view returns (address);
 }
 ```
 
-**权限要求**:
-- `transferERC20`: 需要 `TREASURY_ROLE` 角色
-- `exchangeToRUSD`: 需要 `TREASURY_ROLE` 角色
-- `exchangeToAsset`: 需要 `TREASURY_ROLE` 角色
+**最新实现 (`contracts/Treasury.sol`)**:
+- 合约由 `AccessManager` 管理权限，`transferERC20`、`exchangeToRUSD`、`exchangeToAsset` 需要 `TREASURY_ROLE`；Owner 可 `setAccessManager`。
+- `exchangeToRUSD`：金库存入 USDT（当前默认 1:1），随后通过 `IRUSD.mint` 将 RUSD 发给调用者。
+- `exchangeToAsset`：先 `burn` 调用者持有的 RUSD，再把等量 USDT 打给调用者，要求金库余额充足。
+- Owner 具备 `pause/unpause`、`updateUSDTAddress`、`updateRUSDAddress` 等管理功能。
+- 事件：`AssetDeposited`（兑换成 RUSD）、`AssetWithdraw`（赎回 USDT）。
 
 ---
 
 ### IVault - 资金库接口
 
-资金库合约接口，管理资产在多个借贷适配器间的分配。
+Vault 负责在多个借贷适配器之间分配指定资产。
 
 **文件位置**: `contracts/interfaces/IVault.sol`
 
 ```solidity
 interface IVault is IERC20 {
-    /// @notice 获取基础资产地址
-    /// @return 资产地址
     function asset() external view returns (address);
-    
-    /// @notice 获取总资产价值
-    /// @return 总资产价值
     function totalAssets() external view returns (uint256);
-    
-    /// @notice 存入资产，按分配比例分配到各个适配器
-    /// @param assets 存入数量
-    /// @return 实际存入数量
     function deposit(uint256 assets) external returns (uint256);
-    
-    /// @notice 提取资产，按比例从各个适配器提取
-    /// @param assets 提取数量
-    /// @return 实际提取数量
     function withdraw(uint256 assets) external returns (uint256);
-    
-    /// @notice 设置适配器分配比例
-    /// @param adapterIds 适配器 ID 数组
-    /// @param ratios 比例数组（基点，10000 = 100%）
-    function setAllocationRatios(
-        uint8[] calldata adapterIds, 
-        uint256[] calldata ratios
-    ) external;
-    
-    /// @notice 重新平衡资产分配
+    function setAllocationRatios(uint8[] calldata adapterIds, uint256[] calldata ratios) external;
     function rebalance() external;
-    
-    /// @notice 获取适配器的分配比例
-    /// @param adapterId 适配器 ID
-    /// @return 分配比例（基点）
     function getAllocationRatio(uint8 adapterId) external view returns (uint256);
-    
-    /// @notice 获取所有适配器的分配比例
-    /// @return adapterIds 适配器 ID 数组
-    /// @return ratios 比例数组
-    function getAllocationRatios() external view returns (
-        uint8[] memory adapterIds, 
-        uint256[] memory ratios
-    );
+    function getAllocationRatios() external view returns (uint8[] memory adapterIds, uint256[] memory ratios);
 }
 ```
 
-**功能说明**:
-- 支持多个借贷适配器（如 Aave、Venus）
-- 按配置的分配比例自动分配资产到各个适配器
-- 提取时按比例从各适配器提取
-- 支持手动或自动重新平衡资产分配
-
-**权限要求**:
-- `deposit`: 需要 `VAULT_ROLE` 角色
-- `withdraw`: 需要 `VAULT_ROLE` 角色
-- `setAllocationRatios`: 仅所有者
-- `rebalance`: 仅所有者
+**实现亮点 (`contracts/Vault.sol`)**:
+- 升级合约，Owner 负责注册/移除借贷适配器 (`addLendingAdapter` / `removeLendingAdapter`) 及 `setAllocationRatios`。
+- 通过 `AccessManager` 的 `VAULT_ROLE` 控制 `deposit` / `withdraw` 调用源（通常是 Market）。
+- `setAllocationRatios` 会自动调用 `_rebalance()`，确保适配器持仓按新比例分布；失败原因包括 `AdapterNotFound`、`RatiosNotSumTo100`、`NoAdaptersConfigured` 等。
+- `deposit`：从调用者接收资产，按基点比例分发到每个注册适配器。为避免舍入误差，末个适配器吃掉剩余额度。
+- `withdraw`：根据各适配器当前仓位按比例赎回，再把资产返还给调用者。
+- 公开辅助函数：`getSupportedAdapters`、`isSupportOfLending`、`setAccessManager` 等，方便配置层管理。
 
 ---
 
@@ -240,36 +169,23 @@ interface IStake {
 
 ### ILendingAdapter - 借贷适配器接口
 
-借贷适配器统一接口，所有借贷协议适配器都必须实现此接口。
+所有接入 Vault 的外部协议都实现该统一接口。
 
 **文件位置**: `contracts/interfaces/ILendingAdapter.sol`
 
 ```solidity
 interface ILendingAdapter {
-    /// @notice 获取基础资产地址
-    /// @return 基础资产地址
     function underlying() external view returns (address);
-    
-    /// @notice 存入资产
-    /// @param amount 存入数量
-    /// @return deposited 实际存入数量
     function deposit(uint256 amount) external returns (uint256 deposited);
-    
-    /// @notice 提取资产
-    /// @param amount 提取数量
-    /// @return withdrawn 实际提取数量
     function withdraw(uint256 amount) external returns (uint256 withdrawn);
-    
-    /// @notice 获取适配器当前持有的总资产（以基础资产计价）
-    /// @return 总资产价值
     function totalAssets() external view returns (uint256);
 }
 ```
 
-**功能说明**:
-- 统一接口，使得 Vault 可以无缝地与不同的借贷协议交互
-- 每个适配器封装特定协议的实现细节
-- 返回实际存入/提取数量，以处理可能的精度差异
+**说明**:
+- `amount` 均指底层资产数量；实现需要处理协议自身的精度/汇率差异，并返回“实际”存入或提取的数量。
+- 当前实现（Aave/Venus）额外暴露 `name()` 方便前端识别，但不在接口中。
+- Vault 依赖 `totalAssets()` 获取现有仓位，用于比例分配与自动再平衡。
 
 ---
 
@@ -288,6 +204,8 @@ interface IConfig {
         uint8 riskLevel;        // 风险等级 (1-5)
         string name;            // 资产名称
     }
+    
+    error VaultNotExists(address asset);
     
     /// @notice 获取适配器
     /// @param underlying 基础资产地址
@@ -328,7 +246,13 @@ interface IConfig {
 }
 ```
 
----
+
+**实现补充 (`contracts/Config.sol`)**:
+- Owner 专属：`addVault`/`removeVault`、`updateAssetConfig`、`pauseAsset`、`unpauseAsset`、`registerAdapter`、`removeAdapter` 等。
+- `addVault` 会同步写入 `AssetConfig` 并维护 `supportedAssets` 列表及 `isSupport` 标记。
+- `getAssetConfigs` / `getVault` 在资产未注册时直接 `revert VaultNotExists(asset)`，方便上层合约捕获。
+- 事件：`VaultAdded`、`VaultRemoved`、`AssetConfigUpdated`、`AdapterRegistered`、`AdapterRemoved`。
+- 通过 `getSupportedAssets` 可遍历所有资产，以供 Market 统计总资产或前端展示。
 
 ### IAccessManager - 访问控制接口
 
@@ -369,64 +293,31 @@ interface IAccessManager {
 
 ### sRUSDVault - 质押 RUSD 资金库
 
-质押 RUSD 的资金库合约，实现类似 ERC4626 的标准接口，允许用户质押 RUSD 获取收益。
+`sRUSDVault` 是一个自定义的 “ERC4626-like” Vault，用于捕获协议收益。
 
 **文件位置**: `contracts/sRUSDVault.sol`
 
 **继承关系**:
-- `ERC20Upgradeable` (代币名称: "Staked RUSD", 符号: "sRUSD")
+- `ERC20Upgradeable`（代币名称 `Staked RUSD` / 符号 `sRUSD`）
 - `OwnableUpgradeable`
 - `UUPSUpgradeable`
 
-**主要功能**:
-- 存入 RUSD，获得 sRUSD 份额
-- 赎回 sRUSD，获得 RUSD（有冷却期限制）
-- 自动计算收益分配
-- 支持延迟赎回机制
+**最新能力**:
+- `totalAssets()` = `Market.totalAssets()` - `RUSD.totalSupply()`，若结果为负则归零，表示协议盈余。
+- `deposit(uint256 assets, address receiver)`：
+  - 存款不再扣费，费用改为在提取/赎回阶段扣除；
+  - 记录 `lastDepositAt[receiver]` 用于冷却判定；
+  - 事件 `Deposit`.
+- `redeem(uint256 shares, address receiver, address owner)`：
+  - 不再即时发送资产，而是创建一条 `PendingRedeem`（包含资产/份额/领取者/可领取时间）；
+  - 赎回冷却时间默认为 1 周，可由 `setMinRedeemDelay` 调整。
+- `claimRedeem(address owner)`：在冷却结束后由本人或任何人代为领取，Vault 会必要时调用 `Market.withdrawRUSD` 补足余额。
+- `setDepositFee(uint256 bps, address recipient)`：Owner 可设置费用上限 10000（100%），Recipient 为空会拒绝收费。
+- 其他自定义错误：`AssetNotSupported`、`ExceededMaxDeposit/Mint/Withdraw/Redeem`、`PendingRedeemExists/NoPendingRedeem`、`FeeRecipientNotSet` 等。
 
-**关键方法**:
-
-```solidity
-/// @notice 存入资产，获得份额
-/// @param assets 存入的 RUSD 数量
-/// @param receiver 接收 sRUSD 的地址
-/// @return 获得的 sRUSD 份额
-function deposit(uint256 assets, address receiver) public returns (uint256)
-
-/// @notice 赎回份额，获得资产
-/// @param shares 赎回的 sRUSD 份额
-/// @param receiver 接收 RUSD 的地址
-/// @param owner sRUSD 的所有者
-/// @return 获得的 RUSD 数量
-function redeem(uint256 shares, address receiver, address owner) public returns (uint256)
-
-/// @notice 将资产转换为份额
-/// @param assets 资产数量
-/// @return 对应的份额
-function convertToShares(uint256 assets) public view returns (uint256)
-
-/// @notice 将份额转换为资产
-/// @param shares 份额数量
-/// @return 对应的资产
-function convertToAssets(uint256 shares) public view returns (uint256)
-
-/// @notice 获取总资产价值（Market 总资产 - RUSD 总供应量）
-/// @return 总资产价值
-function totalAssets() public view returns (uint256)
-
-/// @notice 设置最小赎回延迟时间
-/// @param delay 延迟时间（秒）
-function setMinRedeemDelay(uint256 delay) external onlyOwner
-```
-
-**特性说明**:
-- **延迟赎回**: 用户存入后需要等待 `minRedeemDelay` 时间才能赎回
-- **收益计算**: `totalAssets()` 返回 `Market.totalAssets() - RUSD.totalSupply()`，反映协议收益
-- **份额转换**: 使用类似 ERC4626 的算法，根据总资产和总供应量计算份额和资产之间的转换
-
-**错误类型**:
-- `RedeemCooldownNotPassed`: 赎回冷却期未通过
-- `InsufficientBalance`: 余额不足
+**View/转换函数**:
+- `asset()`、`decimals()`（动态继承底层 RUSD 精度）、`convertToShares`、`convertToAssets` 等接口与 ERC4626 行为一致。
+- `_market.withdrawRUSD` 会在 Vault 内 RUSD 不足时被调用，确保赎回流程有流动性保障。
 
 ---
 
@@ -495,6 +386,11 @@ interface IVenus {
     /// @return 错误代码（0 表示成功）
     function redeem(uint redeemTokens) external returns (uint);
     
+    /// @notice 按底层资产数量赎回
+    /// @param redeemAmount 底层资产数量
+    /// @return 实际赎回数量
+    function redeemUnderlying(uint256 redeemAmount) external returns (uint256);
+    
     /// @notice 获取存储的汇率
     /// @return 汇率
     function exchangeRateStored() external view returns (uint);
@@ -525,9 +421,10 @@ Aave 协议的适配器实现。
 - `ILendingAdapter`
 
 **主要功能**:
-- 将资产存入 Aave 协议
-- 从 Aave 协议提取资产
-- 查询当前持有的总资产价值
+- `deposit`: 从调用者拉取底层资产、授权 Aave Pool 并调用 `supply`，返回实际存入数量；
+- `withdraw`: 调用 Aave `withdraw`，核对前后余额差值，确保满足期望数量后再将资产转回 Vault；
+- `totalAssets`: 直接读取 aToken 余额（即当前持仓）；
+- `name()`: 返回适配器友好名称（非接口的一部分）。
 
 **初始化参数**:
 - `_asset`: 底层资产地址
@@ -542,6 +439,7 @@ function deposit(uint256 assets) external returns (uint256)
 function withdraw(uint256 assets) external returns (uint256)
 function totalAssets() external view returns (uint256)
 function underlying() external view returns (address)
+function name() external view returns (string)
 ```
 
 ---
@@ -558,9 +456,10 @@ Venus 协议的适配器实现。
 - `ILendingAdapter`
 
 **主要功能**:
-- 将资产存入 Venus 协议
-- 从 Venus 协议提取资产
-- 查询当前持有的总资产价值（考虑汇率）
+- `deposit`: 将底层资产转入后调用 `venusPool.mint`；当前实现视返回值为状态码，若返回值异常则回滚；
+- `withdraw`: 使用 `redeemUnderlying` 直接按底层资产数量赎回，确保拿到的资产不少于请求值；
+- `totalAssets`: 查询自身 vToken 余额并乘以 `exchangeRateStored` 得到折算资产；
+- `name()`: 返回当前适配器标识。
 
 **初始化参数**:
 - `_asset`: 底层资产地址
@@ -574,11 +473,12 @@ function deposit(uint256 assets) external returns (uint256)
 function withdraw(uint256 assets) external returns (uint256)
 function totalAssets() external view returns (uint256)
 function underlying() external view returns (address)
+function name() external view returns (string)
 ```
 
 **注意事项**:
-- `totalAssets()` 方法会计算 vToken 余额乘以汇率，转换为底层资产数量
-- 考虑了 vToken 和底层资产的小数位数差异
+- `totalAssets()` 以 1e18 精度的 `exchangeRateStored` 进行换算；
+- `withdraw` 依赖 `redeemUnderlying`，因此请求值不应超过当前折算资产；不足会触发 `TransferFailed`。
 
 ---
 
@@ -616,6 +516,8 @@ library AccessRoles {
 | `MARKET_ROLE` | 市场操作权限 | Market 相关操作（预留） |
 | `SRUSD_ROLE` | sRUSD 相关权限 | sRUSDVault 相关操作（预留） |
 | `CONFIG_ROLE` | 配置管理权限 | Config 配置修改（预留） |
+
+> 当前版本中，`Market`/`Vault`/`Treasury` 等核心合约均在关键函数入口（`mint`、`deposit`、`transferERC20` 等）调用 `AccessManager.hasRole`，因此 AccessManager 地址必须先配置，否则会直接 `AccessManagerNotSet` 回滚。
 
 ---
 
@@ -681,6 +583,24 @@ ratios[1] = 4000;   // 40%
 IVault(vaultAddress).setAllocationRatios(adapterIds, ratios);
 ```
 
+### 5. sRUSD 冷却赎回
+
+```solidity
+// 发起赎回（会创建 PendingRedeem 并记录 readyAt）
+uint256 assets = sRUSDVault.redeem(shares, msg.sender, msg.sender);
+
+// 冷却期结束后领取
+sRUSDVault.claimRedeem(msg.sender);
+```
+
+### 6. Treasury 兑换 USDT ↔ RUSD
+
+```solidity
+// 需要 TREASURY_ROLE
+ITreasury(treasuryAddress).exchangeToRUSD(amount);   // USDT -> RUSD
+ITreasury(treasuryAddress).exchangeToAsset(amount);  // RUSD -> USDT
+```
+
 ---
 
 ## 安全注意事项
@@ -699,13 +619,4 @@ IVault(vaultAddress).setAllocationRatios(adapterIds, ratios);
 - **OpenZeppelin 版本**: 最新稳定版
 - **网络**: BSC (Binance Smart Chain)
 
----
-
-## 更新日志
-
-- 初始版本: 包含核心接口定义和主要合约实现
-
----
-
-*本文档最后更新于: 2024*
 
